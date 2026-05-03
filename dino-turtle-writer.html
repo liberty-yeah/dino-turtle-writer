@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Encrypted Branching Notepad - BEAST v10 (Total Save Fix)</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; display: flex; height: 100vh; background: #f5f5f5; overflow: hidden; }
+    #sidebar { width: 300px; min-width: 200px; background: #50382c; color: #ecf0f1; display: flex; flex-direction: column; position: relative; }
+    #sidebar-header { padding: 10px; background: #3e2b22; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #4a4e46; }
+    #treeContainer { flex: 1; overflow: scroll !important; padding: 10px; white-space: nowrap; }
+    ::-webkit-scrollbar { width: 16px; height: 16px; }
+    ::-webkit-scrollbar-track { background: #3d3d3d; }
+    ::-webkit-scrollbar-thumb { background: #888; border: 2px solid #3d3d3d; }
+    .resizer-v { width: 8px; cursor: col-resize; background: #4a4e46; z-index: 10; }
+    #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    #toolbar { background: #64695e; color: #ecf0f1; padding: 10px; display: flex; gap: 8px; align-items: center; overflow: hidden; min-height: 45px; height: 60px; }
+    .resizer-h { height: 8px; cursor: row-resize; background: #4a4e46; z-index: 10; }
+    #toolbar button, .header-btn { padding: 6px 12px; background: #000; color: #fff; border: none; cursor: pointer; border-radius: 4px; display: flex; align-items: center; justify-content: center; }
+    #toolbar button.active { background: #e74c3c; font-weight: bold; }
+    #toolbar button.beast-on { background: #ff4500; box-shadow: 0 0 8px #ff4500; border: 1px solid gold; }
+    #branchInput, #searchInput { padding: 6px; font-size: 14px; border: 1px solid #bdc3c7; border-radius: 4px; }
+    #branchInput { width: 140px; }
+    #searchInput { width: 120px; }
+    #searchCounter { background: #333; padding: 6px; border-radius: 4px; font-family: monospace; font-size: 12px; min-width: 75px; text-align: center; }
+    #editor-container { flex: 1; background: white; position: relative; overflow: hidden; }
+    #content { width: 100%; height: 100%; border: none; padding: 15px; font-size: 14px; line-height: 1.5; resize: none; font-family: 'Courier New', monospace; overflow: scroll !important; white-space: pre; display: block; }
+    #content.wrap-enabled { white-space: pre-wrap; word-wrap: break-word; }
+    .tree-row { display: flex; align-items: center; margin: 2px 0; width: max-content; }
+    .tree-item { padding: 4px 8px; cursor: pointer; border-radius: 3px; font-size: 13px; transition: background 0.2s; display: inline-block; }
+    .tree-item.active { background: #6a7b1e; font-weight: bold; }
+    .toggle-btn { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-family: monospace; user-select: none; margin-right: 4px; }
+    .modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); display: none; justify-content: center; align-items: center; z-index: 1000; }
+    .modal-content { background: white; padding: 25px; border-radius: 8px; text-align: center; color: #333; width: 350px;}
+  </style>
+</head>
+<body>
+
+<div id="sidebar">
+  <div id="sidebar-header"><strong>Branches</strong>
+    <div style="display:flex; gap:4px;">
+        <button class="header-btn" onclick="Tree.expandCollapseAll(false)">📦</button>
+        <button class="header-btn" onclick="Tree.expandCollapseAll(true)">💥</button>
+    </div>
+  </div>
+  <div id="treeContainer"></div>
+</div>
+<div class="resizer-v" id="sidebarResizer"></div>
+
+<div id="main">
+  <div id="toolbar">
+    <input type="text" id="branchInput" placeholder="Branch label">
+    <button onclick="createSubNode()">╰┈➤</button>
+    <button onclick="createSiblingNode()">⮟</button>
+    <div style="height:24px; width:2px; background:#4a4e46; margin:0 5px;"></div>
+    <input type="text" id="searchInput" placeholder="Search...">
+    <button id="searchModeBtn" onclick="Search.toggleMode()">🐢</button>
+    <button onclick="Search.execute()" title="Refresh Search">♻️</button>
+    <button onclick="Search.prev()">◀</button>
+    <button onclick="Search.next()">▶</button>
+    <div id="searchCounter">0/0</div>
+    <div style="height:24px; width:2px; background:#4a4e46; margin:0 5px;"></div>
+    <button onclick="Tree.toggleInsertMode()" id="insertLinkBtn">🔗</button>
+    <button onclick="toggleWordWrap()">「 」</button>
+    <button onclick="showDeleteModal()">❌</button>
+    <button onclick="saveToJSON()">💾</button>
+    <button onclick="loadFromJSON()">📂</button>
+  </div>
+  <div class="resizer-h" id="toolbarResizer"></div>
+  <div id="editor-container"><textarea id="content" placeholder="Start typing..."></textarea></div>
+</div>
+
+<div id="deleteModal" class="modal">
+  <div class="modal-content">
+    <h3>Delete Node</h3><p id="deleteModalText" style="margin:10px 0;"></p>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <button id="deleteOption1" style="padding:10px; color:white; border:none; border-radius:4px; font-weight:bold; background:#e74c3c; cursor:pointer;"></button>
+      <button id="deleteOption2" style="padding:10px; color:white; border:none; border-radius:4px; font-weight:bold; background:#004572; cursor:pointer;"></button>
+      <button onclick="closeDeleteModal()" style="padding:10px; background:#95a5a6; color:white; border:none; border-radius:4px; cursor:pointer;">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const Data = {
+  root: { id: '0', label: 'Root', content: '', children: [], path: [0], collapsed: false },
+  currentNodeId: '0', nodeMap: {}, nextId: 1, beastIndex: {},
+  init() { this.nodeMap['0'] = this.root; },
+  createNode(parentId, label = 'Untitled') {
+    const p = this.nodeMap[parentId]; if (!p) return null;
+    const id = String(this.nextId++);
+    const n = { id, label, content: '', children: [], path: [...p.path, p.children.length], parentId, collapsed: false };
+    p.children.push(id); this.nodeMap[id] = n;
+    if(Search.isBeast) this.indexAll();
+    return id;
+  },
+  getCurrentNode() { return this.nodeMap[this.currentNodeId]; },
+  setCurrentNode(id) { if (this.nodeMap[id]) { this.currentNodeId = id; return true; } return false; },
+  updateContent(v) { 
+    const n = this.getCurrentNode(); 
+    if(n){ n.content = v; if(Search.isBeast) { this.indexAll(); Search.execute(true); } } 
+  },
+  updateLabel(v) { 
+    const n = this.getCurrentNode(); 
+    if(n){ n.label = v; if(Search.isBeast) { this.indexAll(); Search.execute(true); } } 
+  },
+  indexAll() {
+    this.beastIndex = {};
+    Object.values(this.nodeMap).forEach(node => {
+      const words = (node.label + " " + node.content).toLowerCase().match(/\b(\w+)\b/g);
+      if (words) words.forEach(w => { if(!this.beastIndex[w]) this.beastIndex[w] = new Set(); this.beastIndex[w].add(node.id); });
+    });
+  },
+  deleteNode(id, promote) {
+    if (id === '0') { this.root.content = ''; this.root.children.forEach(c => this.delRec(c)); this.root.children = []; }
+    else {
+      const n = this.nodeMap[id], p = this.nodeMap[n.parentId];
+      if (promote) { n.children.forEach(c => { this.nodeMap[c].parentId = p.id; p.children.push(c); }); }
+      else { n.children.forEach(c => this.delRec(c)); }
+      p.children = p.children.filter(i => i !== id);
+      delete this.nodeMap[id];
+      if (this.currentNodeId === id) this.currentNodeId = p.id;
+    }
+    this.recomputePaths(this.root);
+    if(Search.isBeast) this.indexAll();
+  },
+  delRec(id) { const n = this.nodeMap[id]; if(n){ n.children.forEach(c => this.delRec(c)); delete this.nodeMap[id]; } },
+  recomputePaths(n, p = [0]) { n.path = p; n.children.forEach((c, i) => { if(this.nodeMap[c]) this.recomputePaths(this.nodeMap[c], [...p, i]); }); }
+};
+
+const Search = {
+  isBeast: false, matches: [], pointer: -1, query: "",
+  toggleMode() {
+    this.isBeast = !this.isBeast;
+    const btn = document.getElementById('searchModeBtn');
+    btn.textContent = this.isBeast ? '🦖' : '🐢';
+    btn.className = this.isBeast ? 'beast-on' : '';
+    if(this.isBeast) Data.indexAll();
+    this.execute();
+  },
+  execute(isSilent = false) {
+    this.query = document.getElementById('searchInput').value.toLowerCase();
+    const oldMatchesCount = this.matches.length;
+    this.matches = [];
+    if (!this.query) { this.updateUI(); return; }
+    if (this.isBeast) {
+        const targets = new Set();
+        Object.keys(Data.beastIndex).forEach(w => { if(w.includes(this.query)) Data.beastIndex[w].forEach(id => { if(Data.nodeMap[id]) targets.add(id); }); });
+        targets.forEach(id => this.find(Data.nodeMap[id]));
+    } else { Object.values(Data.nodeMap).forEach(n => this.find(n)); }
+    if (!isSilent || oldMatchesCount !== this.matches.length) {
+        if (this.matches.length > 0) { this.pointer = 0; if(!isSilent) this.jump(); }
+        else { this.pointer = -1; }
+    }
+    this.updateUI();
+  },
+  find(n) {
+    let idx = n.content.toLowerCase().indexOf(this.query);
+    while (idx !== -1) { this.matches.push({ nodeId: n.id, charIdx: idx }); idx = n.content.toLowerCase().indexOf(this.query, idx + 1); }
+  },
+  jump() {
+    const m = this.matches[this.pointer]; if(!m) return;
+    if (Data.currentNodeId !== m.nodeId) { Data.setCurrentNode(m.nodeId); UI.render(); }
+    const tx = document.getElementById('content'); tx.focus();
+    tx.setSelectionRange(m.charIdx, m.charIdx + this.query.length);
+    const line = tx.value.substring(0, m.charIdx).split('\n').length;
+    tx.scrollTop = (line - 5) * 21;
+  },
+  next() { if(this.matches.length){ this.pointer = (this.pointer + 1) % this.matches.length; this.jump(); this.updateUI(); } },
+  prev() { if(this.matches.length){ this.pointer = (this.pointer - 1 + this.matches.length) % this.matches.length; this.jump(); this.updateUI(); } },
+  updateUI() { document.getElementById('searchCounter').textContent = this.matches.length ? `${this.pointer + 1}/${this.matches.length}` : "0/0"; }
+};
+
+const UI = {
+  render() { Tree.render(); const n = Data.getCurrentNode(); if(n){ document.getElementById('content').value = n.content; document.getElementById('branchInput').value = n.label; } },
+  init() {
+    document.getElementById('branchInput').oninput = (e) => { Data.updateLabel(e.target.value); Tree.render(); Persistence.save(); };
+    document.getElementById('content').oninput = (e) => { Data.updateContent(e.target.value); Persistence.save(); };
+    document.getElementById('searchInput').oninput = () => Search.execute();
+    this.resizers(); Editor.init();
+    new ResizeObserver(entries => { for (let entry of entries) { const h = entry.contentRect.height; document.getElementById('toolbar').querySelectorAll('button').forEach(btn => btn.style.fontSize = Math.max(12, Math.min(h * 0.4, 30)) + 'px'); } }).observe(document.getElementById('toolbar'));
+  },
+  resizers() {
+    const sR = document.getElementById('sidebarResizer'), sB = document.getElementById('sidebar'), tR = document.getElementById('toolbarResizer'), tB = document.getElementById('toolbar');
+    sR.onmousedown = () => { document.onmousemove = e => { sB.style.width = e.clientX + 'px'; }; document.onmouseup = () => { document.onmousemove = null; Persistence.saveSettings(); }; };
+    tR.onmousedown = () => { document.onmousemove = e => { tB.style.height = (e.clientY - tB.offsetTop) + 'px'; }; document.onmouseup = () => { document.onmousemove = null; Persistence.saveSettings(); }; };
+  }
+};
+
+const Tree = {
+  insertMode: false,
+  formatBr(path) { return path.length <= 4 ? path.join('.') : `<${path.length - 4}>...${path.slice(-4).join('.')}`; },
+  toggleInsertMode() { this.insertMode = !this.insertMode; document.getElementById('insertLinkBtn').classList.toggle('active'); this.render(); },
+  expandCollapseAll(exp) { Object.values(Data.nodeMap).forEach(n => { if(n.children.length) n.collapsed = !exp; }); this.render(); },
+  render() { const c = document.getElementById('treeContainer'); c.innerHTML = ''; this.renderNode(Data.root, 0, c); },
+  renderNode(n, d, c) {
+    const row = document.createElement('div'); row.className = 'tree-row'; row.style.paddingLeft = (d*20)+'px';
+    const t = document.createElement('span'); t.className = 'toggle-btn'; t.textContent = n.children.length ? (n.collapsed ? '▶' : '▼') : '•';
+    t.onclick = (e) => { e.stopPropagation(); n.collapsed = !n.collapsed; this.render(); };
+    const i = document.createElement('div'); i.className = `tree-item ${n.id === Data.currentNodeId ? 'active' : ''}`;
+    i.textContent = `[${this.formatBr(n.path)}] ${n.label}`;
+    i.onclick = () => { if(this.insertMode) { const tx = document.getElementById('content'); tx.setRangeText(`{{LINK:${n.path.join('.')}}}`, tx.selectionStart, tx.selectionEnd, 'end'); Data.updateContent(tx.value); this.toggleInsertMode(); } else { Data.setCurrentNode(n.id); UI.render(); } };
+    row.append(t, i); c.appendChild(row);
+    if(!n.collapsed) n.children.forEach(id => this.renderNode(Data.nodeMap[id], d+1, c));
+  }
+};
+
+const Editor = {
+  lastLink: null,
+  init() {
+    const el = document.getElementById('content');
+    ['click', 'keyup', 'mousemove'].forEach(evt => el.addEventListener(evt, () => this.checkLink()));
+    this.caps(el); this.caps(document.getElementById('treeContainer'));
+  },
+  caps(el) { el.addEventListener('wheel', (e) => { if (e.getModifierState("CapsLock")) { e.preventDefault(); el.scrollLeft += e.deltaY; } }, { passive: false }); },
+  checkLink() {
+    const el = document.getElementById('content'); const pos = el.selectionStart; const txt = el.value;
+    const s = txt.lastIndexOf('{{', pos); const e = txt.indexOf('}}', pos);
+    if (s !== -1 && e !== -1 && pos >= s && pos <= e + 2) {
+      const match = txt.substring(s + 2, e).match(/^LINK:([0-9.]+)/);
+      if (match && match[1] !== this.lastLink) {
+        this.lastLink = match[1];
+        const target = Object.values(Data.nodeMap).find(n => n.path.join('.') === match[1]);
+        if (target) { Data.setCurrentNode(target.id); UI.render(); }
+      }
+    } else { this.lastLink = null; }
+  }
+};
+
+const Persistence = {
+  save() { localStorage.setItem('note_v10', JSON.stringify({root: this.simp('0'), cur: Data.currentNodeId})); },
+  simp(id) { 
+    const n = Data.nodeMap[id];
+    return {...n, children: n.children.map(cId => this.simp(cId))};
+  },
+  load() {
+    const s = localStorage.getItem('note_v10'); if(!s) return false;
+    const p = JSON.parse(s); Data.nodeMap = {}; Data.nextId = 1; Data.root = p.root; 
+    this.reb(Data.root); Data.currentNodeId = p.cur; return true;
+  },
+  reb(n) { Data.nodeMap[n.id] = n; Data.nextId = Math.max(Data.nextId, parseInt(n.id)+1 || 0); n.children = n.children.map(c => { this.reb(c); return c.id; }); },
+  saveSettings() { localStorage.setItem('note_settings', JSON.stringify({sW: document.getElementById('sidebar').style.width, tH: document.getElementById('toolbar').style.height, wrap: document.getElementById('content').classList.contains('wrap-enabled')})); },
+  loadSettings() { const s = JSON.parse(localStorage.getItem('note_settings')); if(s){ if(s.sW) document.getElementById('sidebar').style.width=s.sW; if(s.tH) document.getElementById('toolbar').style.height=s.tH; if(s.wrap) document.getElementById('content').classList.add('wrap-enabled'); } }
+};
+
+function createSubNode() { const id = Data.createNode(Data.currentNodeId); Data.nodeMap[Data.currentNodeId].collapsed=false; Data.setCurrentNode(id); UI.render(); Persistence.save(); }
+function createSiblingNode() { const c = Data.getCurrentNode(); if(c.parentId){ const id = Data.createNode(c.parentId); Data.setCurrentNode(id); UI.render(); Persistence.save(); } }
+function toggleWordWrap() { document.getElementById('content').classList.toggle('wrap-enabled'); Persistence.saveSettings(); }
+function showDeleteModal() { 
+    const n = Data.getCurrentNode(); document.getElementById('deleteModal').style.display='flex'; document.getElementById('deleteModalText').textContent=`Delete ${n.label}?`;
+    document.getElementById('deleteOption1').textContent="Delete All"; document.getElementById('deleteOption1').onclick=()=>{Data.deleteNode(n.id, false); closeDeleteModal(); UI.render(); Persistence.save();};
+    if(n.id !== '0') { document.getElementById('deleteOption2').style.display='block'; document.getElementById('deleteOption2').textContent="Move Children Up"; document.getElementById('deleteOption2').onclick=()=>{Data.deleteNode(n.id, true); closeDeleteModal(); UI.render(); Persistence.save();}; }
+    else { document.getElementById('deleteOption2').style.display='none'; }
+}
+function closeDeleteModal() { document.getElementById('deleteModal').style.display='none'; }
+
+function saveToJSON() {
+  const p = prompt("Passphrase:"); if(!p) return;
+  Data.updateContent(document.getElementById('content').value); // Final sync
+  const snapshot = {root: Persistence.simp('0'), cur: Data.currentNodeId};
+  const encrypted = CryptoJS.AES.encrypt(JSON.stringify(snapshot), p).toString();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([encrypted], {type:'text/plain'})); a.download='vault_beast.json'; a.click();
+}
+
+function loadFromJSON() {
+  const i = document.createElement('input'); i.type='file';
+  i.onchange=e=>{
+    const p = prompt("Passphrase:"); if(!p) return;
+    const r = new FileReader();
+    r.onload=ev=>{
+      try {
+        const dec = CryptoJS.AES.decrypt(ev.target.result, p).toString(CryptoJS.enc.Utf8);
+        const d = JSON.parse(dec);
+        Data.nodeMap = {}; Data.nextId = 1; Data.root = d.root;
+        Persistence.reb(Data.root); Data.currentNodeId = d.cur;
+        UI.render(); Persistence.save(); alert("Vault Restored.");
+      } catch(e) { alert("Failed. Wrong pass?"); }
+    };
+    r.readAsText(e.target.files[0]);
+  }; i.click();
+}
+
+Data.init(); if(!Persistence.load()) Data.init(); Persistence.loadSettings(); UI.init(); UI.render();
+</script>
+</body>
+</html>
